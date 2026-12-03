@@ -1,11 +1,21 @@
 from datetime import timezone
 from ipaddress import IPv4Address
 
-from sqlalchemy import or_, select
+from sqlalchemy import and_, case, func, or_, select
 from sqlalchemy.orm import Session
 
 from app.db.models import AlertRow, DeviceRow
-from app.models import AlertResponse, DeviceResponse, DeviceStatus, DeviceType, StatusUpdate
+from app.models import (
+	AlertResponse,
+	DeviceAlertCount,
+	DeviceAnalytics,
+	DeviceResponse,
+	DeviceStatus,
+	DeviceStatusCount,
+	DeviceType,
+	DeviceTypeCount,
+	StatusUpdate,
+)
 
 
 class SQLAlchemyDeviceRepository:
@@ -85,6 +95,85 @@ class SQLAlchemyDeviceRepository:
 	def list_alerts(self) -> list[AlertResponse]:
 		rows = self._session.scalars(select(AlertRow)).all()
 		return [self._to_alert_response(row) for row in rows]
+
+	def get_analytics(self) -> DeviceAnalytics:
+		totals = self._session.execute(
+			select(
+				func.count(DeviceRow.device_id),
+				func.coalesce(
+					func.sum(case((DeviceRow.status == "online", 1), else_=0)), 0
+				),
+				func.coalesce(
+					func.sum(case((DeviceRow.status == "offline", 1), else_=0)), 0
+				),
+			)
+		).one()
+		device_type_counts = self._session.execute(
+			select(DeviceRow.device_type, func.count(DeviceRow.device_id))
+			.group_by(DeviceRow.device_type)
+			.order_by(DeviceRow.device_type.asc())
+		).all()
+		status_counts = self._session.execute(
+			select(DeviceRow.status, func.count(DeviceRow.device_id))
+			.group_by(DeviceRow.status)
+			.order_by(DeviceRow.status.asc())
+		).all()
+
+		valid_status = or_(DeviceRow.status == "online", DeviceRow.status == "offline")
+		alert_join = and_(AlertRow.device_id == DeviceRow.device_id, valid_status)
+		alerts_per_device_rows = self._session.execute(
+			select(DeviceRow.device_id, func.count(AlertRow.id).label("alert_count"))
+			.outerjoin(AlertRow, alert_join)
+			.group_by(DeviceRow.device_id)
+			.order_by(func.count(AlertRow.id).desc(), DeviceRow.device_id.asc())
+		).all()
+		repeated_alert_rows = self._session.execute(
+			select(DeviceRow.device_id, func.count(AlertRow.id).label("alert_count"))
+			.join(AlertRow, alert_join)
+			.group_by(DeviceRow.device_id)
+			.having(func.count(AlertRow.id) > 1)
+			.order_by(func.count(AlertRow.id).desc(), DeviceRow.device_id.asc())
+		).all()
+
+		latest_alerts_subquery = (
+			select(
+				AlertRow.id.label("alert_id"),
+				func.row_number()
+				.over(
+					partition_by=AlertRow.device_id,
+					order_by=(AlertRow.timestamp.desc(), AlertRow.id.desc()),
+				)
+				.label("alert_rank"),
+			)
+			.subquery()
+		)
+		latest_alert_rows = self._session.scalars(
+			select(AlertRow)
+			.join(latest_alerts_subquery, AlertRow.id == latest_alerts_subquery.c.alert_id)
+			.where(latest_alerts_subquery.c.alert_rank == 1)
+			.order_by(AlertRow.timestamp.desc(), AlertRow.id.desc())
+		).all()
+
+		return DeviceAnalytics(
+			total_devices=totals[0],
+			online_devices=totals[1],
+			offline_devices=totals[2],
+			device_type_counts=[
+				DeviceTypeCount(device_type=row[0], count=row[1])
+				for row in device_type_counts
+			],
+			status_counts=[DeviceStatusCount(status=row[0], count=row[1]) for row in status_counts],
+			total_alerts=self._session.scalar(select(func.count(AlertRow.id))) or 0,
+			alerts_per_device=[
+				DeviceAlertCount(device_id=row.device_id, alert_count=row.alert_count)
+				for row in alerts_per_device_rows
+			],
+			repeated_alert_devices=[
+				DeviceAlertCount(device_id=row.device_id, alert_count=row.alert_count)
+				for row in repeated_alert_rows
+			],
+			latest_alerts=[self._to_alert_response(row) for row in latest_alert_rows],
+		)
 
 	@staticmethod
 	def _to_device_response(row: DeviceRow) -> DeviceResponse:

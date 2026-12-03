@@ -53,6 +53,7 @@ python -m examples.async_probe_demo
 - `POST /devices` registers a device and returns `201`.
 - `GET /devices` lists registered devices.
 - `GET /devices/summary` returns device totals, status counts, and sorted unique device types.
+- `GET /analytics/devices` returns device totals and grouped counts, alert totals per device (including devices with no alerts), repeated-alert devices (more than one alert), and the latest alert per device.
 - `GET /devices/{device_id}` retrieves a device.
 - `PATCH /devices/{device_id}/status` updates a device to `online` or `offline`.
 - `GET /alerts` lists offline alerts. An alert is created when an existing device changes from `online` to `offline`.
@@ -67,3 +68,19 @@ Run the service tests from the project root:
 ```bash
 python -m pytest -q
 ```
+
+## Demo alert analytics
+
+Back up `netpulse.db` before seeding. Run the idempotent demo seed with:
+
+```bash
+python -m examples.seed_demo_alerts
+```
+
+The seed reuses `RTR-103` or another existing device. If there are no devices, it adds one clearly marked `RTR-103` demo router. It inserts four alerts with exact `DEMO: Hands-on 7 analytics v1` message markers; repeated runs add no duplicates. Remove only those demo alerts with:
+
+```bash
+python -m examples.seed_demo_alerts --cleanup
+```
+
+Cleanup deliberately retains device rows and all unmarked alerts.

@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from sqlalchemy import DateTime, Integer, String
+from sqlalchemy import DateTime, Index, Integer, String
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.database import Base
@@ -23,3 +23,11 @@ class AlertRow(Base):
 	device_id: Mapped[str] = mapped_column(String, nullable=False)
 	message: Mapped[str] = mapped_column(String, nullable=False)
 	timestamp: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+Index(
+	"ix_alerts_device_timestamp_id",
+	AlertRow.device_id,
+	AlertRow.timestamp.desc(),
+	AlertRow.id.desc(),
+)

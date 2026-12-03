@@ -20,6 +20,18 @@ export type DeviceSummary = {
   device_types: DeviceType[]
 }
 
+export type DeviceAnalytics = {
+  total_devices: number
+  online_devices: number
+  offline_devices: number
+  device_type_counts: { device_type: DeviceType; count: number }[]
+  status_counts: { status: DeviceStatus; count: number }[]
+  total_alerts: number
+  alerts_per_device: { device_id: string; alert_count: number }[]
+  repeated_alert_devices: { device_id: string; alert_count: number }[]
+  latest_alerts: { device_id: string; message: string; timestamp: string }[]
+}
+
 export type DeviceFilters = {
   search?: string
   status?: DeviceStatus
@@ -85,6 +97,14 @@ export async function fetchDashboard(filters: DeviceFilters = {}, signal?: Abort
     request<DeviceSummary>('/devices/summary', { signal }),
   ])
   return { devices, summary }
+}
+
+export async function fetchDeviceAnalytics(signal?: AbortSignal) {
+  const [analytics, devices] = await Promise.all([
+    request<DeviceAnalytics>('/analytics/devices', { signal }),
+    request<Device[]>('/devices', { signal }),
+  ])
+  return { analytics, devices }
 }
 
 export function registerDevice(device: DeviceDraft) {

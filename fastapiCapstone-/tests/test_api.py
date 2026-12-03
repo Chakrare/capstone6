@@ -128,6 +128,66 @@ def test_registration_status_and_alert_persist_in_sqlite(
 	]
 
 
+def test_analytics_endpoint_is_read_only_and_preserves_request_id(
+	client: TestClient, database_session_factory: sessionmaker[Session]
+) -> None:
+	device = {
+		"device_id": "router-analytics",
+		"name": "Analytics router",
+		"device_type": "router",
+		"ip_address": "192.168.1.20",
+		"status": "online",
+	}
+	assert client.post("/devices", json=device).status_code == 201
+	assert client.patch("/devices/router-analytics/status", json={"status": "offline"}).status_code == 200
+	with database_session_factory() as session:
+		devices_before = [
+			(row.device_id, row.name, row.device_type, row.ip_address, row.status)
+			for row in session.scalars(select(DeviceRow)).all()
+		]
+		alerts_before = [
+			(row.id, row.device_id, row.message, row.timestamp)
+			for row in session.scalars(select(AlertRow)).all()
+		]
+
+	response = client.get("/analytics/devices", headers={"X-Request-ID": "analytics-1"})
+
+	assert response.status_code == 200
+	assert response.headers["X-Request-ID"] == "analytics-1"
+	analytics = response.json()
+	assert analytics == {
+		"total_devices": 1,
+		"online_devices": 0,
+		"offline_devices": 1,
+		"device_type_counts": [{"device_type": "router", "count": 1}],
+		"status_counts": [{"status": "offline", "count": 1}],
+		"total_alerts": 1,
+		"alerts_per_device": [{"device_id": "router-analytics", "alert_count": 1}],
+		"repeated_alert_devices": [],
+		"latest_alerts": [
+			{
+				"device_id": "router-analytics",
+				"message": "Device router-analytics went offline.",
+				"timestamp": analytics["latest_alerts"][0]["timestamp"],
+			}
+		],
+	}
+	assert (
+		datetime.fromisoformat(analytics["latest_alerts"][0]["timestamp"].replace("Z", "+00:00"))
+		.replace(tzinfo=None)
+		== alerts_before[0][3]
+	)
+	with database_session_factory() as session:
+		assert [
+			(row.device_id, row.name, row.device_type, row.ip_address, row.status)
+			for row in session.scalars(select(DeviceRow)).all()
+		] == devices_before
+		assert [
+			(row.id, row.device_id, row.message, row.timestamp)
+			for row in session.scalars(select(AlertRow)).all()
+		] == alerts_before
+
+
 def test_domain_errors_preserve_responses(client: TestClient) -> None:
 	device = {
 		"device_id": "router-01", "name": "Main router", "device_type": "router",
